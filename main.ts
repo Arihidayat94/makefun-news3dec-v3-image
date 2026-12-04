@@ -69,16 +69,41 @@ function readDimensions(bytes) {
   };
 }
 
+// A PNG chunk's checksum is the CRC-32 of its four type letters
+// followed by its data. The table below is the standard one.
+const CRC_TABLE = (() => {
+  const table = new Uint32Array(256);
+  for (let n = 0; n < 256; n++) {
+    let c = n;
+    for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+    table[n] = c >>> 0;
+  }
+  return table;
+})();
+
+function crc32(bytes) {
+  let c = 0xffffffff;
+  for (const byte of bytes) c = CRC_TABLE[(c ^ byte) & 0xff] ^ (c >>> 8);
+  return (c ^ 0xffffffff) >>> 0;
+}
+
 // A finished PNG ends with an IEND chunk: a zero length word, the
 // letters IEND, and a checksum — twelve bytes in all. A file that
-// was cut short has no such ending, so refuse it outright.
+// was cut short has no such ending, so refuse it outright. The
+// checksum must also match the letters, or the ending is corrupt
+// even though it looks complete.
 function hasIendTail(bytes) {
   if (bytes.length < 12) return false;
   const tailStart = bytes.length - 12;
-  return (
-    bytes.readUInt32BE(tailStart) === 0 &&
-    bytes.toString("ascii", tailStart + 4, tailStart + 8) === "IEND"
-  );
+  if (
+    bytes.readUInt32BE(tailStart) !== 0 ||
+    bytes.toString("ascii", tailStart + 4, tailStart + 8) !== "IEND"
+  ) {
+    return false;
+  }
+  const stored = bytes.readUInt32BE(tailStart + 8);
+  const computed = crc32(bytes.subarray(tailStart + 4, tailStart + 8));
+  return stored === computed;
 }
 
 function main() {
